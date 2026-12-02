@@ -1,0 +1,18 @@
+# Secrets: certificates and keys
+*.pfx
+*.cer
+*.pem
+*.key
+
+# Local config with real tenant values (commit config.example.psd1 instead)
+config.psd1
+
+# Logs
+changes.log
+*.log
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
