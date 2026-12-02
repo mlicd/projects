@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domain Blocklist</title>
+<style>
+  :root { --bg:#f7f7f8; --fg:#1d1d1f; --muted:#6b6b70; --card:#fff; --line:#e3e3e6; --accent:#2f5fd0; --ok:#1d7a3a; --err:#b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161618; --fg:#ececef; --muted:#9a9aa1; --card:#202023; --line:#34343a; --accent:#7ea2ff; --ok:#5cc47e; --err:#ff7b6e; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:32px 16px; }
+  h1 { font-size:20px; margin:0 0 16px; }
+  form { display:flex; gap:8px; }
+  input { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
+  button { padding:10px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  #msg { min-height:1.5em; margin:10px 0 20px; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:16px; }
+  section header { display:flex; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--line); font-weight:600; }
+  section header small { color:var(--muted); font-weight:400; }
+  ul { list-style:none; margin:0; padding:0; max-height:50vh; overflow:auto; }
+  li { display:flex; justify-content:space-between; align-items:center; padding:6px 14px; border-bottom:1px solid var(--line); }
+  li:last-child { border-bottom:0; }
+  li button { background:none; color:var(--muted); padding:2px 6px; font-size:13px; }
+  li button:hover { color:var(--err); }
+  #filter { width:100%; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Block sender domain</h1>
+  <form id="add">
+    <input id="domain" placeholder="news.example.com or someone@example.com" autocomplete="off" autofocus>
+    <button>Block</button>
+  </form>
+  <div id="msg"></div>
+  <input id="filter" placeholder="Filter list…" autocomplete="off">
+  <div id="rules">Loading…</div>
+</main>
+<script>
+const MAX = 7000;
+const $ = id => document.getElementById(id);
+let rules = [];
+
+function say(text, ok) { $('msg').textContent = text; $('msg').className = ok ? 'ok' : 'err'; }
+
+function render() {
+  const f = $('filter').value.trim().toLowerCase();
+  const root = $('rules'); root.replaceChildren();
+  for (const r of rules) {
+    const used = Math.round(r.Domains.join(';').length / MAX * 100);
+    const sec = document.createElement('section');
+    sec.innerHTML = `<header><span></span><small>${r.Domains.length} domains · ${used}% full</small></header><ul></ul>`;
+    sec.querySelector('span').textContent = r.Name;
+    const ul = sec.querySelector('ul');
+    for (const d of [...r.Domains].sort()) {
+      if (f && !d.includes(f)) continue;
+      const li = document.createElement('li');
+      li.innerHTML = '<span></span><button title="Remove">remove</button>';
+      li.firstChild.textContent = d;
+      li.lastChild.onclick = () => confirm(`Unblock ${d}?`) && call('/api/remove', d);
+      ul.append(li);
+    }
+    root.append(sec);
+  }
+}
+
+async function call(url, domain) {
+  const btns = document.querySelectorAll('button'); btns.forEach(b => b.disabled = true);
+  say('Working…', true);
+  try {
+    const res = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ domain }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    say(data.message, true); rules = data.rules; render();
+    return true;
+  } catch (e) { say(e.message, false); return false; }
+  finally { btns.forEach(b => b.disabled = false); }
+}
+
+$('add').onsubmit = async e => {
+  e.preventDefault();
+  const d = $('domain').value.trim(); if (!d) return;
+  if (await call('/api/add', d)) $('domain').value = '';
+  $('domain').focus();
+};
+$('filter').oninput = render;
+
+fetch('/api/domains').then(r => r.json()).then(d => {
+  if (d.error) throw new Error(d.error);
+  rules = d.rules; render();
+}).catch(e => { $('rules').textContent = ''; say(e.message, false); });
+</script>
+</body>
+</html>
