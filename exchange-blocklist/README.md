@@ -1,13 +1,13 @@
 # Domain Blocklist (Exchange Online transport rule)
 
 A local one-page app that adds and removes sender domains on an Exchange Online transport rule.
-It consists of `server.ps1`, `index.html` and `config.example.psd1`. The only dependency is PowerShell 7 plus the ExchangeOnlineManagement module.
+It consists of `Start-EXOBlocklist.ps1`, `index.html` and `config.example.psd1`. The only dependency is PowerShell 7 plus the ExchangeOnlineManagement module.
 
 ## 1. Try it in mock mode first (no Exchange needed)
 
 ```powershell
 Copy-Item config.example.psd1 config.psd1   # config.psd1 is git-ignored; the example has MockMode = $true
-pwsh ./server.ps1
+pwsh ./Start-EXOBlocklist.ps1
 ```
 
 Open http://localhost:8080. Changes are kept in memory only and are lost when you stop the server.
@@ -53,7 +53,7 @@ Add your own domain(s) to `ProtectedDomains`.
 
 ## 3. Run
 ```powershell
-pwsh ./server.ps1
+pwsh ./Start-EXOBlocklist.ps1
 ```
 Changes take effect within a few minutes. Exchange's own propagation delay applies.
 
