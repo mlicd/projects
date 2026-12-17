@@ -115,11 +115,12 @@ Changes take effect within a few minutes. Exchange's own propagation delay appli
 
 ## Behavior
 - **Input:** accepts `example.com`, `mail.example.com`, `user@example.com` or a URL. The input is normalized to a lowercase domain.
+- **Several at once:** separate entries with spaces, commas, semicolons or new lines (up to 200 per submission). All accepted domains are written in **one** Exchange update, so a batch takes about as long as a single domain. The page lists what was added, skipped and rejected, and leaves rejected entries in the box for correction. If the rule fills up mid-batch, what fits is added and the rest is rejected with a note.
 - **Skipped without changes:** duplicates, and domains whose parent domain is already blocked.
 - **Refused:** domains on the protected list. Removing the **last** domain from a rule is also refused, because an empty condition would make the rule apply to all mail.
 - **Which rule is used:** every rule whose name starts with `RulePrefix` is managed. New domains go into the last one. If that rule is near the ~8 KB limit, the app tells you to clone it as "<prefix> 2" in the admin center. After that, new domains go there automatically.
 - **Log:** each change is written to `changes.log`.
-- **Access:** the server listens on localhost only. POST requests from other websites are rejected (Origin check).
+- **Access:** the server listens on localhost only and refuses any connection that doesn't come from this machine, independent of firewall settings. POST requests from other websites are rejected (Origin check).
 
 ## Security note
 Whoever has the certificate and the app ID can change any mail flow rule in your tenant. That includes creating a rule that forwards all mail to an outside address. (With the Exchange Administrator alternative, they control all of Exchange.) Keep the .pfx file out of synced folders and git.

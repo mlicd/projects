@@ -9,6 +9,7 @@ if (-not (Test-Path $ConfigPath)) {
 $cfg          = Import-PowerShellDataFile $ConfigPath
 $Mock         = [bool]$cfg.MockMode
 $MaxRuleChars = 7000   # transport rules are capped at ~8 KB; keep headroom
+$MaxBatch     = 200    # max entries per submission
 $Protected    = @($cfg.ProtectedDomains | ForEach-Object { $_.ToLower() })
 $LogFile      = Join-Path $PSScriptRoot 'changes.log'
 $Origin       = "http://localhost:$($cfg.Port)"
@@ -58,38 +59,63 @@ function Get-NormalDomain([string]$Raw) {
 
 function Write-Log([string]$Text) { Add-Content $LogFile "$(Get-Date -Format s)`t$Text" }
 
-function Add-Domain([string]$Raw) {
-    $d = Get-NormalDomain $Raw
-    if ($Protected | Where-Object { $d -eq $_ -or $_.EndsWith(".$d") }) { throw "$d is on the protected list." }
+function Add-Domains([string]$Text) {
+    # Accepts one or more domains/addresses/URLs separated by spaces, commas, semicolons or new lines.
+    $tokens = @($Text -split '[\s,;]+' | Where-Object { $_ })
+    if (-not $tokens) { throw 'Enter at least one domain.' }
+    if ($tokens.Count -gt $MaxBatch) { throw "Too many entries ($($tokens.Count)); the limit is $MaxBatch per submission." }
 
     $rules = @(Get-Rules)
     if (-not $rules) { throw "No transport rule named '$($cfg.RulePrefix)*' found." }
 
-    $hit = $rules | Where-Object { $_.Domains -contains $d } | Select-Object -First 1
-    if ($hit) { return "$d is already blocked (rule '$($hit.Name)')." }
-    $parent = $rules.Domains | Where-Object { $d.EndsWith(".$_") } | Select-Object -First 1
-    if ($parent) { return "$d is already covered by $parent." }
+    $added = [System.Collections.Generic.List[string]]::new()
+    $skipped = [System.Collections.Generic.List[object]]::new()
+    $rejected = [System.Collections.Generic.List[object]]::new()
+    $known = [System.Collections.Generic.HashSet[string]]::new([string[]]@($rules.Domains | Where-Object { $_ }))
 
-    $target = $rules[-1]
-    $new = @($target.Domains) + $d
-    if (($new -join ';').Length -gt $MaxRuleChars) {
-        throw "Rule '$($target.Name)' is full. Copy it in the admin center as '$($cfg.RulePrefix) $($rules.Count + 1)' (same action, one placeholder domain), then retry."
+    # Normalize first; then handle parents before subdomains so "x.com sub.x.com" adds only x.com.
+    $candidates = foreach ($t in $tokens) {
+        try { [pscustomobject]@{ Input = $t; Domain = (Get-NormalDomain $t) } }
+        catch { $rejected.Add(@{ input = $t; reason = 'not a valid domain' }) }
     }
-    Set-RuleDomains $target.Name $new
-    Write-Log "ADD`t$d`t$($target.Name)"
-    "Added $d to '$($target.Name)'."
+    $target = $rules[-1]
+    $new = [System.Collections.Generic.List[string]]::new([string[]]@($target.Domains | Where-Object { $_ }))
+
+    foreach ($c in @($candidates | Sort-Object { $_.Domain.Split('.').Count }, Domain)) {
+        $d = $c.Domain
+        if ($Protected | Where-Object { $d -eq $_ -or $_.EndsWith(".$d") }) { $rejected.Add(@{ input = $c.Input; reason = 'protected domain' }); continue }
+        if ($known.Contains($d)) { $skipped.Add(@{ domain = $d; reason = 'already blocked' }); continue }
+        $parent = $known | Where-Object { $d.EndsWith(".$_") } | Select-Object -First 1
+        if ($parent) { $skipped.Add(@{ domain = $d; reason = "covered by $parent" }); continue }
+        if (((@($new) + $d) -join ';').Length -gt $MaxRuleChars) {
+            $rejected.Add(@{ input = $c.Input; reason = "rule '$($target.Name)' is full: copy it in the admin center as '$($cfg.RulePrefix) $($rules.Count + 1)'" })
+            continue
+        }
+        $new.Add($d); $added.Add($d); [void]$known.Add($d)
+    }
+
+    if ($added.Count) {
+        Set-RuleDomains $target.Name $new.ToArray()          # one Exchange write for the whole batch
+        $target.Domains = $new.ToArray()                     # update locally instead of re-reading
+        foreach ($d in $added) { Write-Log "ADD`t$d`t$($target.Name)" }
+    }
+    $msg = "Added $($added.Count)" + $(if ($added.Count) { " to '$($target.Name)'" }) +
+           ", skipped $($skipped.Count), rejected $($rejected.Count)."
+    @{ message = $msg; added = $added.ToArray(); skipped = $skipped.ToArray(); rejected = $rejected.ToArray(); rules = $rules }
 }
 
 function Remove-Domain([string]$Raw) {
     $d = Get-NormalDomain $Raw
-    $rule = @(Get-Rules) | Where-Object { $_.Domains -contains $d } | Select-Object -First 1
+    $rules = @(Get-Rules)
+    $rule = $rules | Where-Object { $_.Domains -contains $d } | Select-Object -First 1
     if (-not $rule) { throw "$d is not in any managed rule." }
     $new = @($rule.Domains | Where-Object { $_ -ne $d })
     # An empty SenderDomainIs removes the condition, and the rule would then match ALL mail.
     if ($new.Count -eq 0) { throw "Refusing to remove the last domain from '$($rule.Name)'." }
     Set-RuleDomains $rule.Name $new
+    $rule.Domains = $new
     Write-Log "REMOVE`t$d`t$($rule.Name)"
-    "Removed $d from '$($rule.Name)'."
+    @{ message = "Removed $d from '$($rule.Name)'."; rules = $rules }
 }
 
 # ---------- HTTP ----------
@@ -104,6 +130,12 @@ function Send($Ctx, [int]$Code, $Body, [string]$Type = 'application/json') {
 function Invoke-Request($Ctx) {
     $req   = $Ctx.Request
     $route = "$($req.HttpMethod) $($req.Url.AbsolutePath)"
+    # Only accept connections from this machine, whatever the firewall allows.
+    $remote = $req.RemoteEndPoint.Address
+    if ($remote.IsIPv4MappedToIPv6) { $remote = $remote.MapToIPv4() }
+    if (-not [System.Net.IPAddress]::IsLoopback($remote)) {
+        $Ctx.Response.StatusCode = 403; $Ctx.Response.Close(); return
+    }
     try {
         if ($route -eq 'GET /') { Send $Ctx 200 $Html 'text/html'; return }
         if ($route -eq 'GET /api/domains') { Send $Ctx 200 @{ rules = @(Get-Rules) }; return }
@@ -113,8 +145,8 @@ function Invoke-Request($Ctx) {
                 Send $Ctx 403 @{ error = 'Forbidden' }; return
             }
             $body = [IO.StreamReader]::new($req.InputStream).ReadToEnd() | ConvertFrom-Json
-            $msg  = if ($route -eq 'POST /api/add') { Add-Domain $body.domain } else { Remove-Domain $body.domain }
-            Send $Ctx 200 @{ message = $msg; rules = @(Get-Rules) }; return
+            $result = if ($route -eq 'POST /api/add') { Add-Domains $body.input } else { Remove-Domain $body.domain }
+            Send $Ctx 200 $result; return
         }
         Send $Ctx 404 @{ error = 'Not found' }
     }

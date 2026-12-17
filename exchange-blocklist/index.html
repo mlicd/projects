@@ -13,20 +13,24 @@
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, sans-serif; }
   main { max-width:640px; margin:0 auto; padding:32px 16px; }
   h1 { font-size:20px; margin:0 0 16px; }
-  form { display:flex; gap:8px; }
-  input { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
+  form { display:flex; gap:8px; align-items:flex-start; }
+  textarea { resize:vertical; min-height:44px; font:inherit; }
+  input, textarea { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
   button { padding:10px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
-  #msg { min-height:1.5em; margin:10px 0 20px; }
+  #msg { min-height:1.5em; margin:10px 0 4px; }
+  #details { margin:0 0 20px; padding-left:18px; color:var(--muted); font-size:14px; }
+  #details:empty { margin-bottom:16px; }
+  .hint { color:var(--muted); font-size:13px; margin:6px 0 0; }
   .ok { color:var(--ok); } .err { color:var(--err); }
   section { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:16px; }
   section header { display:flex; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--line); font-weight:600; }
   section header small { color:var(--muted); font-weight:400; }
-  ul { list-style:none; margin:0; padding:0; max-height:50vh; overflow:auto; }
-  li { display:flex; justify-content:space-between; align-items:center; padding:6px 14px; border-bottom:1px solid var(--line); }
-  li:last-child { border-bottom:0; }
-  li button { background:none; color:var(--muted); padding:2px 6px; font-size:13px; }
-  li button:hover { color:var(--err); }
+  section ul { list-style:none; margin:0; padding:0; max-height:50vh; overflow:auto; }
+  section li { display:flex; justify-content:space-between; align-items:center; padding:6px 14px; border-bottom:1px solid var(--line); }
+  section li:last-child { border-bottom:0; }
+  section li button { background:none; color:var(--muted); padding:2px 6px; font-size:13px; }
+  section li button:hover { color:var(--err); }
   #filter { width:100%; margin-bottom:12px; }
 </style>
 </head>
@@ -34,10 +38,12 @@
 <main>
   <h1>Block sender domain</h1>
   <form id="add">
-    <input id="domain" placeholder="example.com or someone@example.com" autocomplete="off" autofocus>
+    <textarea id="domain" rows="2" placeholder="example.com or someone@example.com — one or more" autocomplete="off" autofocus></textarea>
     <button>Block</button>
   </form>
+  <p class="hint">Separate several with spaces, commas or new lines. Enter submits, Shift+Enter adds a line.</p>
   <div id="msg"></div>
+  <ul id="details"></ul>
   <input id="filter" placeholder="Filter list…" autocomplete="off">
   <div id="rules">Loading…</div>
 </main>
@@ -46,7 +52,10 @@ const MAX = 7000;
 const $ = id => document.getElementById(id);
 let rules = [];
 
-function say(text, ok) { $('msg').textContent = text; $('msg').className = ok ? 'ok' : 'err'; }
+function say(text, ok, lines = []) {
+  $('msg').textContent = text; $('msg').className = ok ? 'ok' : 'err';
+  $('details').replaceChildren(...lines.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+}
 
 function render() {
   const f = $('filter').value.trim().toLowerCase();
@@ -62,31 +71,42 @@ function render() {
       const li = document.createElement('li');
       li.innerHTML = '<span></span><button title="Remove">remove</button>';
       li.firstChild.textContent = d;
-      li.lastChild.onclick = () => confirm(`Unblock ${d}?`) && call('/api/remove', d);
+      li.lastChild.onclick = () => confirm(`Unblock ${d}?`) && call('/api/remove', { domain: d });
       ul.append(li);
     }
     root.append(sec);
   }
 }
 
-async function call(url, domain) {
+async function call(url, payload) {
   const btns = document.querySelectorAll('button'); btns.forEach(b => b.disabled = true);
-  say('Working…', true);
+  say('Working… (Exchange can take ~20 s)', true);
   try {
-    const res = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ domain }) });
+    const res = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
-    say(data.message, true); rules = data.rules; render();
-    return true;
-  } catch (e) { say(e.message, false); return false; }
+    const lines = [
+      ...(data.added    || []).map(d => `added: ${d}`),
+      ...(data.skipped  || []).map(x => `skipped: ${x.domain} (${x.reason})`),
+      ...(data.rejected || []).map(x => `rejected: ${x.input} (${x.reason})`),
+    ];
+    say(data.message, !(data.rejected || []).length, lines);
+    rules = data.rules; render();
+    return data;
+  } catch (e) { say(e.message, false); return null; }
   finally { btns.forEach(b => b.disabled = false); }
 }
 
 $('add').onsubmit = async e => {
   e.preventDefault();
-  const d = $('domain').value.trim(); if (!d) return;
-  if (await call('/api/add', d)) $('domain').value = '';
+  const text = $('domain').value.trim(); if (!text) return;
+  const data = await call('/api/add', { input: text });
+  // Keep only rejected entries in the box so they can be corrected.
+  if (data) $('domain').value = (data.rejected || []).map(x => x.input).join('\n');
   $('domain').focus();
+};
+$('domain').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('add').requestSubmit(); }
 };
 $('filter').oninput = render;
 
