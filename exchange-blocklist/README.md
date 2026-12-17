@@ -95,7 +95,7 @@ pwsh ./Start-EXOBlocklist.ps1
 Changes take effect within a few minutes. Exchange's own propagation delay applies.
 
 ## Behavior
-- **Input:** accepts `example.com`, `news.example.com`, `user@example.com` or a URL. The input is normalized to a lowercase domain.
+- **Input:** accepts `example.com`, `mail.example.com`, `user@example.com` or a URL. The input is normalized to a lowercase domain.
 - **Skipped without changes:** duplicates, and domains whose parent domain is already blocked.
 - **Refused:** domains on the protected list. Removing the **last** domain from a rule is also refused, because an empty condition would make the rule apply to all mail.
 - **Which rule is used:** every rule whose name starts with `RulePrefix` is managed. New domains go into the last one. If that rule is near the ~8 KB limit, the app tells you to clone it as "<prefix> 2" in the admin center. After that, new domains go there automatically.
