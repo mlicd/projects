@@ -12,7 +12,7 @@ $MaxRuleChars = 7000   # transport rules are capped at ~8 KB; keep headroom
 $Protected    = @($cfg.ProtectedDomains | ForEach-Object { $_.ToLower() })
 $LogFile      = Join-Path $PSScriptRoot 'changes.log'
 $Origin       = "http://localhost:$($cfg.Port)"
-$MockRules    = [ordered]@{ $cfg.RulePrefix = @('example-news.com') }
+$MockRules    = [ordered]@{ $cfg.RulePrefix = @('blocked-example.com') }
 
 # ---------- Exchange ----------
 function Connect-Exo {
