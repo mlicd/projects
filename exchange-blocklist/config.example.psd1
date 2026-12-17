@@ -10,7 +10,7 @@
 
     # Every transport rule whose name starts with this is managed.
     # New domains go into the last one (sorted by name).
-    RulePrefix            = 'Block domains'
+    RulePrefix            = 'Block Domain'
 
     Port                  = 8080
 
