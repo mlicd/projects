@@ -68,7 +68,7 @@ New-ServicePrincipal -AppId $appId -ObjectId $spId -DisplayName 'EXO Blocklist A
 Get-ServicePrincipal -Identity $spId | Format-List DisplayName, AppId, ObjectId
 
 # 3. Create a role group with only the Transport Rules role and add the app to it.
-New-RoleGroup -Name 'EXO Blocklist App' -Roles 'Transport Rules' -Description 'Manages the newsletter block rule(s)'
+New-RoleGroup -Name 'EXO Blocklist App' -Roles 'Transport Rules' -Description 'Manages the domain block rule(s)'
 Add-RoleGroupMember -Identity 'EXO Blocklist App' -Member $spId
 ```
 
