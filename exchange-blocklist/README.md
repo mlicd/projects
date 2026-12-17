@@ -14,6 +14,25 @@ Open http://localhost:8080. Changes are kept in memory only and are lost when yo
 
 ## 2. One-time setup for the real tenant
 
+### Before you start: the transport rule must already exist
+The app only edits the domain list of an existing rule. It never creates a rule or changes its action. The rule must:
+
+1. **Have a name that starts with `RulePrefix`** from config.psd1 (default `Block domains`).
+2. **Use the condition "The sender's domain is…"** (`SenderDomainIs`). This is the only condition the app reads and writes. If the rule matches senders some other way, the app adds a second condition, and because a message must match all conditions, this silently changes what the rule blocks.
+3. **List at least one domain.** A rule with no condition applies to all mail.
+4. **Have its action set**: delete, reject or quarantine. You choose this in the admin center or when creating the rule; the app leaves it alone.
+
+Check an existing rule:
+```powershell
+Get-TransportRule 'Block domains' | Format-List Name, State, SenderDomainIs, FromAddressContainsWords, DeleteMessage, RejectMessageReasonText, Quarantine
+```
+
+Or create one (pick one action; `example.com` is a placeholder you can remove once real domains are added):
+```powershell
+New-TransportRule -Name 'Block domains' -SenderDomainIs 'example.com' -DeleteMessage $true
+# alternatives: -Quarantine $true   or   -RejectMessageReasonText 'Sender blocked'
+```
+
 ### a) Install
 ```powershell
 Install-Module ExchangeOnlineManagement -Scope CurrentUser
