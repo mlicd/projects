@@ -38,8 +38,45 @@ rm key.pem               # -> CertificatePath in config.psd1
 1. Go to **App registrations → New registration**. Use the name "BlocklistApp", single tenant, and no redirect URI.
 2. Go to **Certificates & secrets → Certificates → Upload** and choose `BlocklistApp.cer`.
 3. Go to **API permissions → Add → APIs my organization uses → Office 365 Exchange Online → Application permissions**. Select **Exchange.ManageAsApp**, then click **Grant admin consent**.
-4. Go to **Roles & admins → Exchange Administrator → Add assignments** and add the BlocklistApp application.
-5. Copy the **Application (client) ID** into `AppId` in config.psd1.
+4. Copy the **Application (client) ID** into `AppId` in config.psd1.
+5. Go to **Enterprise applications → BlocklistApp → Overview** and note its **Object ID**. You need it in the next step.
+
+Do **not** assign the Exchange Administrator role; the next step grants a much narrower permission.
+
+### c2) Grant only the Transport Rules permission in Exchange
+The app needs only Exchange's **Transport Rules** role. It is granted through a custom role group in Exchange Online.
+
+An Entra app has three IDs; two are used here. Don't mix up the two Object IDs:
+
+| ID | Where to find it | Used for |
+|---|---|---|
+| Application (client) ID | App registrations → BlocklistApp → Overview | `AppId` in config.psd1, `-AppId` below |
+| Object ID of the **enterprise application** | Enterprise applications → BlocklistApp → Overview | `-ObjectId` and `-Member` below |
+| Object ID of the app registration | App registrations → BlocklistApp → Overview | **Not used** |
+
+Run this once in Exchange Online PowerShell, signed in as an admin (`Connect-ExchangeOnline`):
+
+```powershell
+$appId = '<Application (client) ID>'
+$spId  = '<Enterprise application Object ID>'
+
+# 1. Make the app known to Exchange. If this fails with "...already exists",
+#    the reference is already there: skip it and continue.
+New-ServicePrincipal -AppId $appId -ObjectId $spId -DisplayName 'EXO Blocklist App'
+
+# 2. Check that the reference points to this app (AppId and ObjectId must match the values above).
+Get-ServicePrincipal -Identity $spId | Format-List DisplayName, AppId, ObjectId
+
+# 3. Create a role group with only the Transport Rules role and add the app to it.
+New-RoleGroup -Name 'EXO Blocklist App' -Roles 'Transport Rules' -Description 'Manages the newsletter block rule(s)'
+Add-RoleGroupMember -Identity 'EXO Blocklist App' -Member $spId
+```
+
+Notes:
+- `Exchange.ManageAsApp` with admin consent (section c, step 3) is still required. The role group decides *what* the app may do; the API permission lets it sign in to Exchange at all.
+- Role changes can take a while to apply. If the first run of the app fails with a permissions error or "not recognized as a cmdlet", wait and retry before changing anything.
+- Exchange can't limit this role to one rule. The app can change **any** mail flow rule in the tenant.
+- Simpler but much broader alternative: skip this section and assign the Entra role **Exchange Administrator** to the app (Roles & admins → Exchange Administrator → Add assignments).
 
 ### d) Edit config.psd1
 Set the following values:
@@ -66,4 +103,4 @@ Changes take effect within a few minutes. Exchange's own propagation delay appli
 - **Access:** the server listens on localhost only. POST requests from other websites are rejected (Origin check).
 
 ## Security note
-The certificate plus the app ID give Exchange Administrator rights over your tenant. Keep the .pfx file out of synced folders and git.
+Whoever has the certificate and the app ID can change any mail flow rule in your tenant. That includes creating a rule that forwards all mail to an outside address. (With the Exchange Administrator alternative, they control all of Exchange.) Keep the .pfx file out of synced folders and git.
